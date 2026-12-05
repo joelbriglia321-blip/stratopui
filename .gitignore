@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.env
+
+# Local design material, kept on disk but not published
+Strata Watch - Ubuntu TUI Build Prompt.md
+Strata Watch - Terminal Mock-up.png
+archive/
+mockup/

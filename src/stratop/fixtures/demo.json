@@ -1,0 +1,76 @@
+{
+  "_comment": "Synthetic demo fixture (brief section 8). Illustrative values only.",
+  "host": {"cpu_pct": 4.0, "cores": 16, "threads": 32, "ram_used_gib": 92.1, "ram_total_gib": 121.0,
+           "disk_read_mib_s": 2.4, "disk_write_mib_s": 0.8, "disk_scope": "2 physical devices"},
+  "devices": [
+    {"key": "0000:01:00.0", "label": "GPU 0", "vendor": "NVIDIA", "name": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+     "kind": "discrete", "provider": "NVML fixture", "load_pct": 99, "vram_used_gib": 37.759, "vram_total_gib": 95.593,
+     "clock_gfx_mhz": 2670, "clock_mem_mhz": 13365, "temp_c": 55, "fan_pct": 88, "power_w": 479, "power_cap_w": 480,
+     "pcie_gen": 5, "pcie_width": 16, "pcie_rx_mib_s": 22.66, "pcie_tx_mib_s": 57.08},
+    {"key": "0000:0c:00.0", "label": "GPU 1", "vendor": "NVIDIA", "name": "NVIDIA GeForce RTX 5070 Ti",
+     "kind": "discrete", "provider": "NVML fixture", "load_pct": 0, "vram_used_gib": 10.412, "vram_total_gib": 15.921,
+     "clock_gfx_mhz": 180, "clock_mem_mhz": 405, "temp_c": 21, "fan_pct": 45, "power_w": 14, "power_cap_w": 300,
+     "pcie_gen": 1, "pcie_width": 4, "pcie_rx_kib_s": 471.0, "pcie_tx_mib_s": 1.887},
+    {"key": "0000:7c:00.0", "label": "GPU 2", "vendor": "AMD", "name": "AMD Ryzen 9 9950X3D integrated GPU",
+     "kind": "integrated", "provider": "amdgpu fixture", "vram_label": "iGPU VRAM", "load_pct": 0,
+     "vram_used_gib": 0.016, "vram_total_gib": 2.0, "clock_gfx_mhz": 600, "clock_mem_mhz": 1800, "temp_c": 37}
+  ],
+  "processes": [
+    {"pid": 397728, "user": "operator", "device": "0000:01:00.0", "type": "Compute", "gpu_pct": 98, "gpu_mem_mib": 38000,
+     "cpu_pct": 859, "host_mem_mib": 6405, "command": "llama-server", "platform": "P1"},
+    {"pid": 2214, "user": "ollama", "device": "0000:0c:00.0", "type": "Compute", "gpu_pct": 0, "gpu_mem_mib": 9830,
+     "cpu_pct": 0, "host_mem_mib": 1212, "command": "ollama", "platform": "P2"},
+    {"pid": 8196, "user": "operator", "device": "0000:0c:00.0", "type": "Graphics", "gpu_pct": null, "gpu_mem_mib": 226,
+     "cpu_pct": 0, "host_mem_mib": 169, "command": "gnome-shell"},
+    {"pid": 8196, "user": "operator", "device": "0000:01:00.0", "type": "Graphics", "gpu_pct": 0, "gpu_mem_mib": 8,
+     "cpu_pct": 0, "host_mem_mib": 169, "command": "gnome-shell"},
+    {"pid": 8618, "user": "operator", "device": "0000:0c:00.0", "type": "Graphics", "gpu_pct": null, "gpu_mem_mib": 4,
+     "cpu_pct": 0, "host_mem_mib": 20, "command": "Xwayland"},
+    {"pid": 9144, "user": "operator", "device": "0000:7c:00.0", "type": "Unknown", "gpu_pct": null, "gpu_mem_mib": null,
+     "cpu_pct": 0, "host_mem_mib": 19, "command": "mutter-x11-frames"}
+  ],
+  "strata_telemetry": {
+    "schema_version": 1, "version": "0.1.26", "instance": {"id": "demo-instance-1"},
+    "model": {"id": "qwen3.8-flash-next-unsloth-ud-q4_k_xl", "loaded": true, "context": 262144},
+    "work": {"active": 1, "queued": 0,
+             "slots": [{"slot": 0, "request_id": "7f3a2c", "state": "decoding", "held_tokens": 14158, "tok_s": 262.5}],
+             "requests": [{"request_id": "7f3a2c", "state": "decoding", "output_tokens": 593, "max_tokens": 16384}]},
+    "rates": {"answer_tok_s": 262.5},
+    "engine": {"experts_resident": 24576, "expert_cache_mib": 31744},
+    "recent": [
+      {"id": "r6", "time": "16:14:11", "finish": "stop", "prompt_tokens": 11415, "reused": 11033, "output_tokens": 145, "decode_tok_s": 280.8, "duration_s": 0.7},
+      {"id": "r5", "time": "16:14:12", "finish": "stop", "prompt_tokens": 12515, "reused": 11410, "output_tokens": 2494, "decode_tok_s": 266.2, "duration_s": 9.7},
+      {"id": "r4", "time": "16:14:22", "finish": "stop", "prompt_tokens": 12668, "reused": 12510, "output_tokens": 118, "decode_tok_s": 261.6, "duration_s": 0.6},
+      {"id": "r3", "time": "16:14:22.5", "finish": "stop", "prompt_tokens": 12756, "reused": 12663, "output_tokens": 146, "decode_tok_s": 261.6, "duration_s": 0.7},
+      {"id": "r2", "time": "16:14:28", "finish": "length", "prompt_tokens": 13133, "reused": 12751, "output_tokens": 128, "decode_tok_s": 249.6, "duration_s": 0.7},
+      {"id": "r1", "time": "16:14:29", "finish": "stop", "prompt_tokens": 13301, "reused": 13128, "output_tokens": 62, "decode_tok_s": 430.6, "duration_s": 0.3}
+    ]
+  },
+  "ollama_models": [
+    {"id": "gemma3:12b", "state": "loaded", "params": "12.2B", "quant": "Q4_K_M", "family": "gemma3", "context": 8192,
+     "disk_gib": 7.6, "resident_gib": 9.6, "vram_gib": 9.6, "expires_in_s": 252},
+    {"id": "qwen3:30b-a3b", "state": "installed", "params": "30.5B", "quant": "Q4_K_M", "disk_gib": 17.3},
+    {"id": "llama3.2:3b", "state": "installed", "params": "3.2B", "quant": "Q4_K_M", "disk_gib": 1.9},
+    {"id": "nomic-embed-text", "state": "installed", "params": "137M", "quant": "F16", "disk_gib": 0.3},
+    {"id": "mistral-small3.2:24b", "state": "installed", "params": "24.0B", "quant": "Q4_K_M", "disk_gib": 14.1},
+    {"id": "phi4-mini", "state": "installed", "params": "3.8B", "quant": "Q4_K_M", "disk_gib": 2.3},
+    {"id": "bge-m3", "state": "installed", "params": "567M", "quant": "F16", "disk_gib": 1.1}
+  ],
+  "lmstudio_models": [
+    {"id": "qwen3-coder-30b-a3b", "state": "installed", "quant": "Q4_K_M", "context": 262144},
+    {"id": "gpt-oss-20b", "state": "installed", "quant": "MXFP4", "context": 131072},
+    {"id": "gemma-3-27b-it", "state": "installed", "quant": "Q4_K_M", "context": 131072},
+    {"id": "llama-3.1-8b-instruct", "state": "installed", "quant": "Q8_0", "context": 131072}
+  ],
+  "listeners": [
+    {"port": 22, "bind": "0.0.0.0", "comm": "sshd", "user": "root", "decision": "skipped", "reason": "privileged port"},
+    {"port": 631, "bind": "127.0.0.1", "comm": "cupsd", "user": "root", "decision": "skipped", "reason": "privileged port"},
+    {"port": 1234, "bind": "127.0.0.1", "pid": 5120, "comm": "lm-studio", "user": "operator", "decision": "platform", "platform": "P3"},
+    {"port": 3000, "bind": "0.0.0.0", "comm": "docker-proxy", "user": "root", "decision": "frontend", "platform": "F1", "reason": "owner inferred"},
+    {"port": 5432, "bind": "127.0.0.1", "comm": "postgres", "user": "postgres", "decision": "skipped", "reason": "non-HTTP service (postgres)"},
+    {"port": 8080, "bind": "127.0.0.1", "pid": 397728, "comm": "llama-server", "user": "operator", "decision": "platform", "platform": "P1"},
+    {"port": 11434, "bind": "127.0.0.1", "pid": 1893, "comm": "ollama", "user": "ollama", "unit": "ollama.service", "decision": "platform", "platform": "P2"},
+    {"port": 41877, "bind": "127.0.0.1", "pid": 2214, "comm": "ollama", "user": "ollama", "unit": "ollama.service", "decision": "internal", "reason": "child of pid 1893 (:11434)"},
+    {"port": 45677, "bind": "127.0.0.1", "pid": 7311, "comm": "node", "user": "operator", "decision": "not_http", "reason": "not_http"}
+  ]
+}

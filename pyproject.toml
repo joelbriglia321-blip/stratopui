@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stratop"
+version = "0.1.0"
+description = "Read-only Ubuntu terminal monitor for local LLM platforms, models and GPUs"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "textual==8.2.8",
+    "rich==15.0.0",
+    "nvidia-ml-py==13.615.71",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[project.scripts]
+stratop = "stratop.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stratop = ["fixtures/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
