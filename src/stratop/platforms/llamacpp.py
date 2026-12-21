@@ -2,10 +2,59 @@
 from __future__ import annotations
 
 import os
+import time
 
 from ..fmt import clean
-from ..model import ModelInfo, Platform
+from ..model import Activity, ModelInfo, Platform
 from .base import Adapter, Match, openai_models, parse_prometheus
+
+
+def _int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+class SlotReader:
+    """Maps llama-server GET /slots onto Activity. Shared by llama.cpp and proxies that front it."""
+
+    def __init__(self):
+        self._last: dict[tuple, tuple] = {}  # (server, slot) -> (task, tokens, monotonic time)
+
+    def read(self, server: tuple, get, a: Activity) -> bool:
+        r = get("/slots")
+        slots = r.json() if r.ok else None
+        if not isinstance(slots, list):
+            return False
+        slots = [s for s in slots if isinstance(s, dict)]
+        busy = [s for s in slots if s.get("is_processing")]
+        a.reason, a.stage_source = None, "/slots"
+        a.active_requests = len(busy)
+        a.context_limit = _int((busy or slots or [{}])[0].get("n_ctx")) or a.context_limit
+        a.stage = "Generating" if busy else "Idle"
+        rates, decoded_all = [], []
+        for s in busy:
+            nt = s.get("next_token")
+            nt = nt[0] if isinstance(nt, list) and nt else nt
+            decoded = _int(nt.get("n_decoded")) if isinstance(nt, dict) else None
+            decoded_all.append(decoded)
+            key, task, now = (server, s.get("id")), s.get("id_task"), time.monotonic()
+            prev = self._last.get(key)
+            if decoded is not None:
+                self._last[key] = (task, decoded, now)
+                if prev and prev[0] == task and decoded > prev[1] and now > prev[2]:
+                    rates.append((decoded - prev[1]) / (now - prev[2]))
+        if busy and all(d == 0 for d in decoded_all):
+            a.stage = "Reading"  # prompt still being processed
+        if rates:
+            a.decode_tok_s = sum(rates)
+        if len(busy) == 1:
+            s = busy[0]
+            a.request_id = str(s["id_task"]) if s.get("id_task") is not None else None
+            a.output_tokens = decoded_all[0]
+            if _int(s.get("n_prompt_tokens")) is not None:
+                # Recent builds count generated tokens in n_prompt_tokens; older ones count the prompt only.
+                parts = sum(_int(s.get(k)) or 0 for k in ("n_prompt_tokens_cache", "n_prompt_tokens_processed"))
+                a.context_used = max(s["n_prompt_tokens"], parts + (decoded_all[0] or 0))
+        return True
 
 
 class LlamaCpp(Adapter):
@@ -14,6 +63,9 @@ class LlamaCpp(Adapter):
     default_ports = (8080,)
     owner_hints = ("llama-server", "llamafile", "llama_server")
     routes = ("GET /props", "GET /v1/models", "GET /slots", "GET /metrics")
+
+    def __init__(self):
+        self.slots = SlotReader()
 
     def fingerprint(self, pr, owner):
         r = pr.get("/props")
@@ -38,30 +90,20 @@ class LlamaCpp(Adapter):
         if not models and isinstance(j.get("model_path"), str):
             models = [ModelInfo(id=clean(os.path.basename(j["model_path"]), 160), state="serving", source="/props")]
         for m in models:
-            m.context = n_ctx or m.context
+            if m.state in ("serving", "loaded"):
+                m.context = n_ctx or m.context
+        models.sort(key=lambda m: m.state not in ("serving", "loaded"))
         p.models = models
-        a = p.activity
-        a.context_limit = n_ctx
-        s = self._get(p, "/slots", credential)
-        slots = s.json() if s.ok else None
-        if isinstance(slots, list):
-            busy = [x for x in slots if isinstance(x, dict) and x.get("is_processing")]
-            a.active_requests = len(busy)
-            a.stage, a.stage_source = ("Generating" if busy else "Idle"), "/slots"
-            if len(busy) == 1:
-                nt = busy[0].get("next_token")
-                nt = nt[0] if isinstance(nt, list) and nt else nt if isinstance(nt, dict) else {}
-                a.output_tokens = nt.get("n_decoded") if isinstance(nt.get("n_decoded"), int) else None
-                a.request_id = str(busy[0].get("id_task")) if busy[0].get("id_task") is not None else None
-        else:
-            a.stage, a.stage_source, a.reason = "Unknown", "", "slots endpoint not enabled"
+        a = Activity(context_limit=n_ctx, reason="slots endpoint not enabled")  # fresh: nothing survives a finished request
+        self.slots.read((p.probe_host, p.port), lambda path: self._get(p, path, credential), a)
         m = self._get(p, "/metrics", credential)
         if m.ok:
             vals = parse_prometheus(m.text(), {"llamacpp:requests_deferred", "llamacpp:predicted_tokens_seconds"})
             if "llamacpp:requests_deferred" in vals:
                 a.queued_requests = int(vals["llamacpp:requests_deferred"])
-            if "llamacpp:predicted_tokens_seconds" in vals:
+            if a.decode_tok_s is None and "llamacpp:predicted_tokens_seconds" in vals:
                 a.decode_tok_s = vals["llamacpp:predicted_tokens_seconds"]
+        p.activity = a
         p.requests_reason = "llama.cpp does not expose request history"
         p.status, p.error, p.last_ok = "Live", None, now
         p.routes = list(self.routes)

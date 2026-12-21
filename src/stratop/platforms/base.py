@@ -82,11 +82,19 @@ class Adapter:
     # helpers ---------------------------------------------------------------
     def _get(self, p: Platform, path: str, credential: str | None = None, header: str = "Authorization",
              cap: int = http.TELEMETRY_BODY_CAP) -> http.Resp:
-        assert not any(s in path for s in FORBIDDEN_SUBSTRINGS), path
         hdr = {}
         if credential:
             hdr[header] = credential if header != "Authorization" else f"Bearer {credential}"
-        return http.get(p.probe_host, p.port, path, timeout=2.0, cap=cap, headers=hdr)
+        return self._get_at(p.probe_host, p.port, path, cap, hdr)
+
+    @staticmethod
+    def _get_at(host: str, port: int, path: str, cap: int = http.TELEMETRY_BODY_CAP, headers=None) -> http.Resp:
+        assert not any(s in path for s in FORBIDDEN_SUBSTRINGS), path
+        return http.get(host, port, path, timeout=2.0, cap=cap, headers=headers or {})
+
+
+# Per-model "status" used by llama-swap and by llama-server's router mode.
+MODEL_STATUS = {"loaded": "loaded", "loading": "loading"}
 
 
 def openai_models(resp: http.Resp, state: str = "serving", source: str = "/v1/models") -> list[ModelInfo]:
@@ -96,14 +104,20 @@ def openai_models(resp: http.Resp, state: str = "serving", source: str = "/v1/mo
         for m in j["data"][:200]:
             if isinstance(m, dict) and m.get("id"):
                 mi = ModelInfo(id=clean(m["id"], 160), state=state, source=source)
+                st = m.get("status")
+                st = st.get("value") if isinstance(st, dict) else st
+                if isinstance(st, str):
+                    mi.state = MODEL_STATUS.get(st, "available")
                 meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
-                ctx = m.get("max_model_len") or meta.get("n_ctx_train")
+                ctx = m.get("max_model_len") or m.get("context_length") or meta.get("n_ctx") or meta.get("n_ctx_train")
                 if isinstance(ctx, int):
                     mi.context = ctx
                 if isinstance(meta.get("size"), int):
                     mi.disk_bytes = meta["size"]
                 if isinstance(meta.get("n_params"), int):
                     mi.params = human_params(meta["n_params"])
+                if isinstance(meta.get("ftype"), str):
+                    mi.quant = clean(meta["ftype"], 16) or None
                 out.append(mi)
     return out
 

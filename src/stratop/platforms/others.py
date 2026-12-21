@@ -200,6 +200,15 @@ class OpenAICompat(_Simple):
             return Match("protected", [("GET /v1/models", str(r.status))], auth="required")
         return None
 
+    def read(self, p, credential, now, inventory):
+        super().read(p, credential, now, inventory)
+        # A catalogue is not proof of what is running: without a per-model status, several entries are only "available".
+        serving = [m for m in p.models if m.state == "serving"]
+        if len(serving) > 1:
+            for m in serving:
+                m.state = "available"
+        p.models.sort(key=lambda m: m.state not in ("serving", "loaded"))
+
 
 class _Frontend(Adapter):
     role = "frontend"

@@ -12,7 +12,7 @@ from .collectors.procs import ProcReader
 from .collectors.procs import parse_stat  # noqa: F401  (re-export for tests)
 from .discovery.engine import DiscoveryEngine
 from .discovery.sockets import parse_cgroup
-from .model import Device, GpuProcess, LogEntry, Platform, Snapshot
+from .model import Activity, Device, GpuProcess, LogEntry, Platform, Snapshot
 
 HISTORY_S = 120.0
 HISTORY_MAX = 600
@@ -137,7 +137,10 @@ class LiveSampler:
         adapters = self.discovery.by_kind if self.discovery else {}
         for p in self.platforms:
             a = adapters.get(p.kind)
-            if a is None or (p.status == "Offline" and p.error == "listener disappeared"):
+            if p.status == "Offline" and p.error == "listener disappeared":
+                p.activity = Activity(reason="platform offline")
+                continue
+            if a is None:
                 continue
             inv_due = now - self._last_inventory.get(p.id, 0) >= 10
             cred = self.credentials.get(p.kind)
@@ -146,6 +149,8 @@ class LiveSampler:
                 a.read(p, cred, now, inv_due)
             except Exception as e:
                 p.status, p.error = "Partial", f"adapter error: {type(e).__name__}"
+            if p.status == "Offline":
+                p.activity = Activity(reason="platform offline")
             if inv_due:
                 self._last_inventory[p.id] = now
             if before != p.status:

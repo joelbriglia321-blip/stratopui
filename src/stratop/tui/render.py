@@ -152,7 +152,7 @@ def footer(keys: list[tuple[str, str]], width: int) -> Table:
 
 
 # ---------------------------------------------------------------- overview
-STAGE_COLOR = {"Generating": MINT, "Reading": CYAN, "Queued": AMBER, "Loaded": AMBER, "Error": RED, "Idle": DIM,
+STAGE_COLOR = {"Generating": MINT, "Reading": CYAN, "Queued": AMBER, "Loading": AMBER, "Loaded": AMBER, "Error": RED, "Idle": DIM,
                "Unloaded": DIM, "Unknown": DIM}
 
 
@@ -302,8 +302,9 @@ def platform_cell(p: Platform, snap: Snapshot, selected: bool, g: Glyphs) -> Pan
                   (f" {g.sep} keep-alive {fmt.duration_short(pm.expires_in_s)}" if pm.expires_in_s is not None else "", DIM))
     else:
         inst = len([m for m in p.models if m.state in ("installed", "available")])
+        word = "installed" if any(m.state == "installed" for m in p.models) else "available"
         hint = p.model_hints[0]["id"] + " (cmdline)" if p.model_hints else "no model loaded"
-        l2 = join((hint, DIM), (f" {g.sep} {inst} installed" if inst else "", DIM))
+        l2 = join((hint, DIM), (f" {g.sep} {inst} {word}" if inst else "", DIM))
         l3 = join((p.status, AMBER if p.status in ("Protected", "Offline", "Partial") else DIM),
                   (f" {g.sep} {p.error}" if p.error else "", DIM))
     return panel(Group(l1, l2, l3), color=VIOLET if selected else BORDER, g=g)
@@ -384,17 +385,22 @@ def models_table(p: Platform, g: Glyphs, limit: int = 12):
             txt += f" {g.sep} cmdline model flag: {p.model_hints[0]['id']}"
         return Text(txt, style=DIM)
     tb = Table(box=None, expand=True, header_style=DIM, padding=(0, 1), show_edge=False)
-    for name, j in (("MODEL", "left"), ("STATE", "left"), ("PARAMS", "right"), ("QUANT", "left"), ("CONTEXT", "right"),
-                    ("DISK", "right"), ("RESIDENT", "right"), ("ON GPU", "right"), ("KEEP-ALIVE", "right")):
+    # Memory and keep-alive columns only appear for platforms that report them, leaving room for the rest.
+    memory = any(m.resident_bytes or m.on_gpu_pct is not None or m.expires_in_s is not None for m in p.models)
+    cols = [("MODEL", "left"), ("STATE", "left"), ("PARAMS", "right"), ("QUANT", "left"), ("CONTEXT", "right"), ("DISK", "right")]
+    if memory:
+        cols += [("RESIDENT", "right"), ("ON GPU", "right"), ("KEEP-ALIVE", "right")]
+    for name, j in cols:
         tb.add_column(name, justify=j, no_wrap=True, overflow="ellipsis", max_width=40 if name == "MODEL" else None)
     for m in p.models[:limit]:
         dash = Text("—", style=DIM)
-        tb.add_row(Text(m.id, style=BRIGHT if m.state in ("loaded", "serving") else FG),
+        row = [Text(m.id, style=BRIGHT if m.state in ("loaded", "serving") else FG),
                    Text(m.state, style=MINT if m.state in ("loaded", "serving") else DIM),
                    m.params or dash, m.quant or dash, fmt.num(m.context) if m.context else dash,
                    fmt.size(m.disk_bytes) if m.disk_bytes else dash, fmt.size(m.resident_bytes) if m.resident_bytes else dash,
                    Text(fmt.pct0(m.on_gpu_pct), style=CYAN) if m.on_gpu_pct is not None else dash,
-                   fmt.duration_short(m.expires_in_s) if m.expires_in_s is not None else dash)
+                   fmt.duration_short(m.expires_in_s) if m.expires_in_s is not None else dash]
+        tb.add_row(*row[:len(cols)])
     extra = len(p.models) - limit
     if extra > 0:
         return Group(tb, Text(f"+{extra} more {'installed' if p.kind == 'ollama' else 'models'} • Enter opens platform detail", style=DIM))

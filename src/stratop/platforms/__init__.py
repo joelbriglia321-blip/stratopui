@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .base import Adapter
 from .llamacpp import LlamaCpp
+from .llamaswap import LlamaSwap
 from .lmstudio import LmStudio
 from .ollama import Ollama
 from .others import (Jan, KoboldCpp, LiteLLM, LocalAI, OpenAICompat, OpenWebUI, SGLang, TabbyApi, TextGenWebUI,
@@ -12,7 +13,7 @@ from .vllm import Vllm
 
 
 def make_adapters() -> list[Adapter]:
-    return [Ollama(), Strata(), LlamaCpp(), Vllm(), SGLang(), Tgi(), LmStudio(), KoboldCpp(), TextGenWebUI(),
+    return [Ollama(), Strata(), LlamaCpp(), LlamaSwap(), Vllm(), SGLang(), Tgi(), LmStudio(), KoboldCpp(), TextGenWebUI(),
             OpenWebUI(), LiteLLM(), TabbyApi(), LocalAI(), Jan(), OpenAICompat()]
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-STAGES = ("Idle", "Unloaded", "Loaded", "Reading", "Generating", "Queued", "Error", "Unknown")
+STAGES = ("Idle", "Unloaded", "Loading", "Loaded", "Reading", "Generating", "Queued", "Error", "Unknown")
 
 
 @dataclass
@@ -95,7 +95,7 @@ class HostSample:
 @dataclass
 class ModelInfo:
     id: str
-    state: str = "unknown"  # loaded | serving | installed | available | unknown
+    state: str = "unknown"  # loaded | serving | loading | installed | available | unknown
     params: str | None = None
     quant: str | None = None
     family: str | None = None
@@ -194,11 +194,13 @@ class Platform:
 
     @property
     def loaded_models(self) -> list[ModelInfo]:
+        if self.status == "Offline":
+            return []  # the last known list is history, not a running model
         return [m for m in self.models if m.state in ("loaded", "serving")]
 
     @property
     def primary_model(self) -> ModelInfo | None:
-        lm = self.loaded_models
+        lm = self.loaded_models or [m for m in self.models if m.state == "loading" and self.status != "Offline"]
         return lm[0] if lm else None
 
 

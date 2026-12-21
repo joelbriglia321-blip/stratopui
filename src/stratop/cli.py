@@ -11,7 +11,7 @@ from . import __version__
 from .jsonout import discovery_json, dumps, snapshot_json
 from .platforms import KINDS
 
-KIND_ALIASES = {"llama.cpp": "llamacpp", "llama-cpp": "llamacpp", "lm-studio": "lmstudio", "openai": "openai-compat",
+KIND_ALIASES = {"llama.cpp": "llamacpp", "llama-cpp": "llamacpp", "llama-swap": "llamaswap", "lm-studio": "lmstudio", "openai": "openai-compat",
                 "text-generation-webui": "textgen-webui", "open-webui": "openwebui"}
 
 
@@ -141,13 +141,15 @@ def print_discovery_table(snap, out=None) -> None:
         elif p.loaded_models:
             models = ", ".join(m.id for m in p.loaded_models[:2]) + (f" +{len(p.loaded_models) - 2}" if len(p.loaded_models) > 2 else "")
             inst = len([m for m in p.models if m.state == "installed"])
-            models += "  loaded" + (f" · {inst} installed" if inst else "")
+            avail = len([m for m in p.models if m.state == "available"])
+            models += "  loaded" + (f" · {inst} installed" if inst else "") + (f" · {avail} available" if avail else "")
         elif p.model_hints:
             models = p.model_hints[0]["id"] + " *"
             hints.append("* model from the owning process's model flag (value only); confirm with the platform API")
         else:
             inst = len([m for m in p.models if m.state in ("installed", "available")])
-            models = "none loaded" + (f" · {inst} installed" if inst else "")
+            word = "installed" if any(m.state == "installed" for m in p.models) else "available"
+            models = (f"{p.primary_model.id}  loading" if p.primary_model else "none loaded") + (f" · {inst} {word}" if inst else "")
         col = "g" if p.status in ("Live", "Idle") and p.confidence == "confirmed" else "y" if p.status in ("Protected", "Offline") or p.confidence in ("likely", "protected") else "c"
         ep = hostport(p.bind if p.exposed_all else p.probe_host, p.port)
         row = [c("m", p.id.ljust(4)), c(col, (p.title)[:17].ljust(18)), ep[:17].ljust(18), owner[:25].ljust(26),

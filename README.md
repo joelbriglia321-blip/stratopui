@@ -2,7 +2,7 @@
 
 A read-only, nvtop-style **Ubuntu terminal UI** for local LLM inference hosts. Run `stratop` on the Ubuntu machine that serves your models and it shows, in one terminal screen:
 
-- **Platforms** running on the host — STRATA, Ollama, llama.cpp, vLLM, SGLang, TGI, LM Studio, KoboldCpp, text-generation-webui, LocalAI, TabbyAPI, Jan, any OpenAI-compatible server, and frontends such as Open WebUI and LiteLLM.
+- **Platforms** running on the host — STRATA, Ollama, llama.cpp, llama-swap, vLLM, SGLang, TGI, LM Studio, KoboldCpp, text-generation-webui, LocalAI, TabbyAPI, Jan, any OpenAI-compatible server, and frontends such as Open WebUI and LiteLLM.
 - **Models**: which model each platform serves, whether it is loaded or only installed, its size, context length and which GPU holds it.
 - **Hardware**: per-GPU load, VRAM, clocks, temperature, power, PCIe and the processes on each device (NVIDIA via NVML, AMD via amdgpu sysfs), plus host CPU, RAM and disk.
 
@@ -75,6 +75,12 @@ All captured from the live program (Ollama 0.40.21, RTX PRO 6000 + RTX 5070 Ti +
 | ![Engine](docs/screenshots/4-engine.png) **4 Engine**: every engine field with its source route, and an explicit reason where the platform does not expose it. | ![Connect](docs/screenshots/7-connect.png) **7 Connect**: data sources, the full discovery decision for every listening port, and ready-to-run commands. |
 | ![Requests](docs/screenshots/3-requests.png) **3 Requests**: per-request history for platforms that expose it (STRATA); Ollama does not, and the view says so. | ![Logs](docs/screenshots/6-logs.png) **6 Logs**: discovery scans, platform state changes and collector errors. |
 
+## Which model is shown
+
+- **llama-swap:** the running model comes from `GET /running`, never from the catalogue in `/v1/models`. Stage, decode speed and context use are read from the runner's own loopback port (`/slots`). `/upstream/` and `/unload` are never requested, because they start or stop models.
+- **Generic OpenAI-compatible servers:** if several models are listed without a load status, they are shown as *available*, not loaded, because the API doesn't say which one is running.
+- **Switching platforms:** if the platform on screen has no model and another one does, StraTop switches to it. Choosing a platform yourself (`p`, the Platforms table or `--platform`) turns that off for the session.
+
 ## STRATA snapshot file (`--strata-snapshot PATH`)
 
 For STRATA setups that write their state to a local file instead of serving telemetry, StraTop reads a JSON document (max 2 MiB) on every poll:
@@ -98,7 +104,7 @@ For STRATA setups that write their state to a local file instead of serving tele
 ```
 
 - `schema_version` must be `1` and `sampled_at` a UTC ISO 8601 time; otherwise the file is rejected.
-- `stage` is one of `Generating`, `Reading`, `Queued`, `Loaded`, `Idle`, `Unloaded`, `Error`; anything else shows as `Unknown`.
+- `stage` is one of `Generating`, `Reading`, `Queued`, `Loading`, `Loaded`, `Idle`, `Unloaded`, `Error`; anything else shows as `Unknown`.
 - Missing or negative numbers show as `N/A`. Only finished requests (`Done`, `Error`, `Cancelled`) are listed, de-duplicated by `id`, newest first.
 - A sample older than 3 × the poll interval (minimum 5 s) is marked **Stale**. If the file later becomes unreadable or malformed, the last valid sample stays on screen, marked Stale, with the error.
 
@@ -121,7 +127,7 @@ Never requested: generate, chat, completion, embed, pull, push, load/unload, del
 .venv/bin/python -m pytest -q
 ```
 
-66 tests: procfs/cgroup/cmdline/unit-file parsers; fingerprint ladder against local fake HTTP and raw-TCP servers (Ollama, STRATA, llama.cpp, vLLM, generic, 401, HTTPS-only, SSH banner, request cap, frontend, forbidden routes); STRATA telemetry mapping; the snapshot-file contract (`tests/fixtures/strata/`); JSON output; CLI exit codes; Textual pilot runs of every view in demo mode.
+83 tests: procfs/cgroup/cmdline/unit-file parsers; fingerprint ladder against local fake HTTP and raw-TCP servers (Ollama, STRATA, llama.cpp, llama-swap, vLLM, generic, 401, HTTPS-only, SSH banner, request cap, frontend, forbidden routes); STRATA telemetry mapping; the snapshot-file contract (`tests/fixtures/strata/`); JSON output; CLI exit codes; Textual pilot runs of every view in demo mode.
 
 ## Verified on
 
@@ -131,8 +137,9 @@ Never requested: generate, chat, completion, embed, pull, push, load/unload, del
 | Libraries | Textual 8.2.8, Rich 15.0.0, nvidia-ml-py 13.615.71, pytest 9.2.0 |
 | GPUs | NVIDIA RTX PRO 6000 Blackwell + GeForce RTX 5070 Ti (driver 595.99.02), AMD Granite Ridge iGPU |
 | Platform | Ollama 0.40.21 as `ollama.service` on `[::]:11434` — confirmed, loaded model, context length, runner process linked to GPU 0, internal runner port folded |
+| Platform | llama-swap v285 as `llama-swap.service` on `[::]:8080` with a llama.cpp `llama-server` runner — confirmed, running model, live decode speed and context use, runner linked to GPU 0 |
 
-**Not yet verified against a live server:** STRATA, llama.cpp, vLLM, SGLang, TGI, LM Studio, KoboldCpp, text-generation-webui, LocalAI, TabbyAPI, Jan, Open WebUI, LiteLLM. Their adapters follow published APIs and are covered by fake-server tests only.
+**Not yet verified against a live server:** STRATA, standalone llama.cpp, vLLM, SGLang, TGI, LM Studio, KoboldCpp, text-generation-webui, LocalAI, TabbyAPI, Jan, Open WebUI, LiteLLM. Their adapters follow published APIs and are covered by fake-server tests only.
 
 ## Repository contents
 

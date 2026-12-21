@@ -102,6 +102,7 @@ class StratopApp(App):
         self.sel_platform: str | None = None
         self.sel_device: str | None = None
         self.want_platform, self.want_device = platform, device
+        self.pinned = platform is not None  # the user chose a platform: never switch it for them
         self.sort_idx = 0
         self.filters = {v: "" for v in VIEWS}
         self.trends: dict[str, deque] = {}
@@ -210,6 +211,7 @@ class StratopApp(App):
             p, msg = select_platform(s, self.want_platform)
             if msg:
                 self.notify(msg + " — showing the default platform", severity="warning")
+                self.pinned = False
             self.sel_platform = p.id if p else None
             self.want_platform = None
         elif self.sel_platform not in ids:
@@ -218,6 +220,17 @@ class StratopApp(App):
             if self.sel_platform is not None and p:
                 self.notify(f"selected platform went away; now showing {p.id}", severity="warning")
             self.sel_platform = p.id if p else None
+            self.pinned = False
+        elif not self.pinned:
+            # Follow the work: leave a platform that has no model only when another one has.
+            from ..cli import select_platform
+            cur, (p, _) = s.platform(self.sel_platform), select_platform(s, None)
+            idle = cur.status == "Offline" or not (cur.primary_model or cur.activity.active_requests)
+            if idle and p and p.id != cur.id and p.status != "Offline" and p.primary_model:
+                self.sel_platform = p.id
+                if p.devices:
+                    self.sel_device = p.devices[0]
+                self.notify(f"now showing {p.id} {p.name}: it has the running model")
         keys = [d.key for d in s.devices]
         if self.want_device is not None:
             want = self.want_device.lower()
@@ -404,6 +417,7 @@ class StratopApp(App):
         ids = [p.id for p in self.snap.platforms]
         i = ids.index(self.sel_platform) if self.sel_platform in ids else -1
         self.sel_platform = ids[(i + step) % len(ids)]
+        self.pinned = True
         sel = self.snap.platform(self.sel_platform)
         if sel and sel.devices:
             self.sel_device = sel.devices[0]
@@ -484,8 +498,11 @@ class StratopApp(App):
     @on(DataTable.RowHighlighted, "#plat_table")
     def _plat_highlight(self, event: DataTable.RowHighlighted) -> None:
         key = event.row_key.value if event.row_key else None
+        if event.cursor_row != event.data_table.cursor_row:
+            return  # stale event from refilling the table, not a user move
         if key and key != self.sel_platform and self.snap and self.snap.platform(key):
             self.sel_platform = key
+            self.pinned = True
             self._paint_frame()
             self.query_one("#plat_detail", Static).update(R.platform_detail(self.snap.platform(key), self.snap,
                                                                             max(80, self.size.width - 2), self.g))
