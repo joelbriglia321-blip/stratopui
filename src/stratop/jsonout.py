@@ -6,8 +6,10 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 from .model import Device, Platform, Snapshot
+from .stats import model_stats
 
 SCHEMA_VERSION = 1
+RECENT_MAX = 100
 
 
 def iso(t: float | None) -> str | None:
@@ -57,6 +59,7 @@ def platform_json(p: Platform) -> dict:
         "devices": p.devices,
         "internal_ports": p.internal_ports,
         "activity": asdict(p.activity),
+        "gpu_mem_bytes": p.gpu_bytes,
         "routes": p.routes,
     }
 
@@ -80,6 +83,7 @@ def discovery_json(snap: Snapshot) -> dict:
 def snapshot_json(snap: Snapshot, selected: Platform | None) -> dict:
     h = snap.host
     t = h.sampled_at
+    requests = selected.requests if selected else []
     model = None
     if selected:
         pm = selected.primary_model
@@ -118,8 +122,11 @@ def snapshot_json(snap: Snapshot, selected: Platform | None) -> dict:
         "recent_requests": [{"id": r.id, "started_at": iso(r.started_at), "status": r.status,
                              "raw_finish": r.raw_finish, "prompt_tokens": r.prompt_tokens,
                              "reused_tokens": r.reused_tokens, "output_tokens": r.output_tokens,
-                             "decode_tok_per_s": r.tok_s, "duration_s": r.duration_s}
-                            for r in (selected.requests if selected else [])],
+                             "decode_tok_per_s": r.tok_s, "duration_s": r.duration_s,
+                             "model": r.model, "prompt_tok_per_s": r.prompt_tok_s}
+                            for r in requests[:RECENT_MAX]],
+        "recent_requests_total": len(requests),
+        "model_stats": [asdict(x) | {"last_at": iso(x.last_at)} for x in model_stats(requests)],
     }
 
 

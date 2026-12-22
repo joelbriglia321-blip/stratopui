@@ -91,6 +91,15 @@ def duration_short(v) -> str:
     return f"{v // 3600}h {(v % 3600) // 60:02d}m"
 
 
+def ago(seconds) -> str:
+    s = max(0, int(seconds))
+    if s < 60:
+        return "just now"
+    if s < 86400:
+        return f"{s // 60}m ago" if s < 3600 else f"{s // 3600}h {(s % 3600) // 60:02d}m ago"
+    return f"{s // 86400}d ago"
+
+
 def ctx_short(n) -> str:
     if n is None:
         return "N/A"

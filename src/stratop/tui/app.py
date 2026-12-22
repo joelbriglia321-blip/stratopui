@@ -16,19 +16,24 @@ from textual.widgets import ContentSwitcher, DataTable, Input, Static
 
 from .. import fmt
 from ..model import Snapshot
+from ..stats import MIN_OUTPUT, model_stats
 from . import render as R
 
 VIEWS = ["overview", "platforms", "requests", "engine", "hardware", "logs", "connect"]
 VIEW_TITLE = dict(zip(VIEWS, R.TABS))
 SORTS = [("GPU mem", "gpu_mem", True), ("GPU%", "gpu_pct", True), ("CPU%", "cpu_pct", True), ("Host mem", "host_mem", True),
          ("PID", "pid", False), ("Platform", "platform_id", False), ("Command", "command", False)]
+COMPARE_SORTS = [("speed", "tok_s", True), ("reading speed", "prompt_tok_s", True), ("requests", "requests", True),
+                 ("failed", "failed", True), ("last used", "last_at", True)]
+REQ_ROWS = 200  # rows drawn; the filter still searches the whole history
 HELP = """[b]StraTop[/b] — read-only monitor. Nothing here can stop, load or change anything.
 
 [b]1-7[/b]  views: Overview, Platforms, Requests, Engine, Hardware, Logs, Connect
 [b]p / P[/b]  next / previous platform        [b][ / ][/b]  previous / next GPU
 [b]d[/b]  rediscover platforms now           [b]r[/b]  refresh now (also while frozen)
 [b]Space[/b]  freeze / resume the display     [b]/[/b]  filter the table in this view
-[b]s[/b]  cycle process sort (Hardware)      [b]Enter[/b]  open row detail
+[b]s[/b]  cycle sort (Hardware, model comparison)   [b]Enter[/b]  open row detail
+[b]m[/b]  compare models / list requests (Requests)
 [b]Tab[/b]  move focus     [b]arrows, PgUp/PgDn[/b]  scroll / move in tables
 [b]Esc[/b]  close dialog / clear filter      [b]q[/b]  quit (platforms keep running)
 
@@ -84,6 +89,7 @@ class StratopApp(App):
         Binding("question_mark", "help", "help", show=False),
         Binding("slash", "filter", "filter", show=False),
         Binding("s", "sort", "sort", show=False),
+        Binding("m", "compare", "compare models", show=False),
         Binding("escape", "escape", "close", show=False),
         Binding("q", "quit", "quit", show=False),
         Binding("ctrl+c", "quit", "quit", show=False, priority=True),
@@ -104,6 +110,9 @@ class StratopApp(App):
         self.want_platform, self.want_device = platform, device
         self.pinned = platform is not None  # the user chose a platform: never switch it for them
         self.sort_idx = 0
+        self.compare = False
+        self.compare_sort = 0
+        self._req_sig: tuple | None = None
         self.filters = {v: "" for v in VIEWS}
         self.trends: dict[str, deque] = {}
         self._busy = threading.Lock()
@@ -139,8 +148,6 @@ class StratopApp(App):
     def on_mount(self) -> None:
         self.query_one("#plat_table", DataTable).add_columns("ID", "PLATFORM", "ENDPOINT", "RUNS AS", "MATCH", "AUTH",
                                                              "STATUS", "LOADED MODEL", "DEVICE")
-        self.query_one("#req_table", DataTable).add_columns("START", "STATUS", "PROMPT", "REUSED", "OUTPUT", "TOK/S",
-                                                            "DURATION", "FINISH")
         self.query_one("#proc_table", DataTable).add_columns("PID", "USER", "DEV", "TYPE", "GPU%", "GPU MEM", "VRAM%",
                                                              "CPU%", "HOST MEM", "PLATFORM", "COMMAND")
         self.query_one("#log_table", DataTable).add_columns("TIME", "SOURCE", "SEVERITY", "MESSAGE")
@@ -261,8 +268,12 @@ class StratopApp(App):
         if self.view == "hardware":
             keys.insert(4, ("s", "sort"))
             keys.insert(5, ("Enter", "detail"))
+        elif self.view == "requests":
+            keys.insert(1, ("m", "list requests" if self.compare else "compare models"))
+            if self.compare:
+                keys.insert(2, ("s", "sort"))
         if w < 100:
-            keys = [k for k in keys if k[0] in ("1-7", "p", "Space", "?")]
+            keys = [k for k in keys if k[0] in ("1-7", "p", "m", "Space", "?")]
         self.query_one("#footer", Static).update(R.footer(keys, w))
 
     def repaint(self) -> None:
@@ -327,28 +338,63 @@ class StratopApp(App):
         self._keep_cursor(t, sel.id if sel else None)
 
     def _fill_requests(self, sel):
+        """Requests, or the per-model comparison (m). Refilled only when the rows change, so the cursor stays put."""
         t = self.query_one("#req_table", DataTable)
-        t.clear()
-        flt = self.filters["requests"]
         note = self.query_one("#req_note", Static)
+        flt = self.filters["requests"]
+        reqs = sel.requests if sel else []
+        now = self.snap.captured_at
+        minute = int(now // 60) if self.compare else 0  # "last used" ages
+        sig = (sel.id if sel else None, self.compare, self.compare_sort, flt, len(reqs), reqs[0] if reqs else None, minute)
         if sel is None:
             note.update(Text("No platform selected.", style=R.DIM))
+        if sig == self._req_sig:
             return
-        rows = sel.requests
-        if flt:
-            from datetime import datetime
-            rows = [r for r in rows if flt.lower() in r.status.lower() or flt in datetime.fromtimestamp(r.started_at).strftime("%H:%M:%S")]
-        head = R.join((f"{sel.id} {sel.title}", f"bold {R.VIOLET}"), (f"  {len(sel.requests)} retained, newest first", R.DIM),
-                      (f"  filter: {flt}" if flt else "", R.AMBER))
-        if not sel.requests:
+        same = self._req_sig is not None and sig[:4] == self._req_sig[:4]
+        key = t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value if same and t.row_count and t.cursor_row else None
+        self._req_sig = sig
+        t.clear(columns=True)
+        if sel is None:
+            return
+        head = R.join((f"{sel.id} {sel.title}", f"bold {R.VIOLET}"))
+        if not reqs:
             head.append(f"\n{sel.requests_reason or 'no request history'}", style=R.DIM)
+            note.update(head)
+            return
+        since = f"{len(reqs):,} requests kept by {sel.name}, since {time.strftime('%d %b %H:%M', time.localtime(reqs[-1].started_at))}"
+        if self.compare:
+            self._fill_compare(t, head, since, reqs, flt, now)
+        else:
+            rows = R.filter_requests(reqs, flt)
+            shown = rows[:REQ_ROWS]
+            head.append_text(R.join((f"  {since}, newest first", R.DIM),
+                                    (f"  showing {len(shown)} of {len(rows):,}" if len(rows) > len(shown) else "", R.DIM),
+                                    (f"  filter: {flt} ({len(rows):,} match)" if flt else "", R.AMBER)))
+            t.add_columns("START", "MODEL", "STATUS", "PROMPT", "REUSED", "OUTPUT", "TOK/S", "DURATION", "FINISH")
+            for r in shown:
+                t.add_row(R.clock(r.started_at), r.model or Text("N/A", style=R.DIM), R.status_text(r.status),
+                          fmt.num(r.prompt_tokens), fmt.num(r.reused_tokens), fmt.num(r.output_tokens),
+                          f"{r.tok_s:.1f}" if r.tok_s is not None else "N/A", fmt.secs(r.duration_s), r.raw_finish or "", key=r.id)
         note.update(head)
-        from datetime import datetime
-        for r in rows:
-            t.add_row(datetime.fromtimestamp(r.started_at).strftime("%H:%M:%S"),
-                      Text(r.status, style=R.MINT if r.status == "Done" else R.RED if r.status == "Error" else R.AMBER),
-                      fmt.num(r.prompt_tokens), fmt.num(r.reused_tokens), fmt.num(r.output_tokens),
-                      f"{r.tok_s:.1f}" if r.tok_s is not None else "N/A", fmt.secs(r.duration_s), r.raw_finish or "", key=r.id)
+        if key is not None:
+            self._keep_cursor(t, key)
+
+    def _fill_compare(self, t, head, since, reqs, flt, now):
+        stats = [x for x in model_stats(reqs) if flt.lower() in x.model.lower()]
+        name, attr, desc = COMPARE_SORTS[self.compare_sort]
+        stats.sort(key=lambda x: (getattr(x, attr) is None, -(getattr(x, attr) or 0) if desc else getattr(x, attr) or 0))
+        head.append_text(R.join((f"  Model comparison {self.g.sep} {since} {self.g.sep} sort: {name} (s)", R.DIM),
+                                (f"  filter: {flt}" if flt else "", R.AMBER)))
+        head.append("\nTypical (median) values. Prompt sizes differ between models, so speeds are only a guide. "
+                    f"Replies under {MIN_OUTPUT} tokens are left out of TOK/S.", style=R.DIM)
+        if not stats:
+            head.append("\nno model matches the filter" if flt else "\nthis platform does not say which model served each request",
+                        style=R.DIM)
+            return
+        t.add_columns(*R.MODEL_COLUMNS)
+        top = max((x.tok_s or 0 for x in stats), default=0)
+        for x in stats:
+            t.add_row(*R.model_row(x, top, now, self.g), key=x.model)
 
     def _proc_rows(self, s):
         name, attr, desc = SORTS[self.sort_idx]
@@ -469,6 +515,14 @@ class StratopApp(App):
         if self.view == "hardware":
             self.sort_idx = (self.sort_idx + 1) % len(SORTS)
             self.repaint()
+        elif self.view == "requests" and self.compare:
+            self.compare_sort = (self.compare_sort + 1) % len(COMPARE_SORTS)
+            self.repaint()
+
+    def action_compare(self) -> None:
+        if self.view == "requests":
+            self.compare = not self.compare
+            self.repaint()
 
     def action_escape(self) -> None:
         inp = self.query_one("#filter", Input)
@@ -522,14 +576,19 @@ class StratopApp(App):
             idx = event.cursor_row
             if 0 <= idx < len(rows):
                 self.push_screen(TextModal(self._proc_detail_text(rows[idx])))
+        elif tid == "req_table" and key and self.compare:
+            self.compare, self.filters["requests"] = False, key  # Enter on a model lists its requests
+            self.repaint()
         elif tid == "req_table" and key:
             sel = self.snap.platform(self.sel_platform)
             r = next((x for x in sel.requests if x.id == key), None) if sel else None
             if r:
                 self.push_screen(TextModal(Text(
-                    f"Request {r.id}\nstatus {r.status} (raw finish: {r.raw_finish or 'n/a'})\nprompt {fmt.num(r.prompt_tokens)} • "
+                    f"Request {r.id}{f' • {r.model}' if r.model else ''}\nstatus {r.status} (raw finish: {r.raw_finish or 'n/a'})\nprompt {fmt.num(r.prompt_tokens)} • "
                     f"reused {fmt.num(r.reused_tokens)} • output {fmt.num(r.output_tokens)}\ndecode {fmt.na(r.tok_s, lambda x: f'{x:.1f} tok/s')}"
-                    f" • duration {fmt.secs(r.duration_s)} (end-to-end, source-reported)")))
+                    f" • prompt reading {fmt.na(r.prompt_tok_s, lambda x: f'{x:,.0f} tok/s')}"
+                    f" • duration {fmt.secs(r.duration_s)} (end-to-end, source-reported)\nstarted {R.clock(r.started_at)}"
+                    f" • ended {R.clock(r.ended_at)}")))
 
     def _platform_detail_text(self, p):
         tb = Table.grid(padding=(0, 2))

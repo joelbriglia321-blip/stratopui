@@ -10,7 +10,7 @@ from ..model import ModelInfo, Platform
 
 # Routes that must never be requested by any adapter (asserted in tests).
 FORBIDDEN_SUBSTRINGS = ("generate", "chat", "completion", "embed", "pull", "push", "load", "unload", "delete",
-                        "copy", "create", "tokenize", "/api/show")
+                        "copy", "create", "tokenize", "/api/show", "/captures", "/cancel", "/upstream")
 
 
 class BudgetExceeded(Exception):

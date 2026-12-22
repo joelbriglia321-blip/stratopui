@@ -12,7 +12,7 @@ Platforms are **auto-discovered**: StraTop reads the host's own listening socket
 
 *Overview, captured from a live Ubuntu host running Ollama over SSH in Windows Terminal.*
 
-> **Status:** v0.1.0 built and tested on Ubuntu (see *Verified on*). Not yet published.
+> **Status:** v0.1.0 built and tested on Ubuntu (see *Verified on*).
 
 ## Platform support
 
@@ -49,7 +49,7 @@ Ubuntu adds `~/.local/bin` to `PATH` at login when it exists. If `stratop` is no
 .venv/bin/stratop --credential-env strata=STRATA_KEY   # key read from an env var, only for that platform
 ```
 
-Keys: `1`–`7` views (Overview, Platforms, Requests, Engine, Hardware, Logs, Connect) · `p`/`P` next/previous platform · `[` `]` device · `/` filter · `s` sort · `Enter` row detail · `d` rediscover · `Space` freeze · `r` refresh · `?` help · `q` quit.
+Keys: `1`–`7` views (Overview, Platforms, Requests, Engine, Hardware, Logs, Connect) · `p`/`P` next/previous platform · `[` `]` device · `/` filter · `s` sort · `m` compare models (Requests) · `Enter` row detail · `d` rediscover · `Space` freeze · `r` refresh · `?` help · `q` quit.
 
 Exit codes: `0` ok, `1` fatal runtime error, `2` usage error (bad flag combination, non-loopback endpoint, unset credential variable).
 
@@ -73,13 +73,24 @@ All captured from the live program (Ollama 0.40.21, RTX PRO 6000 + RTX 5070 Ti +
 | --- | --- |
 | ![Platforms](docs/screenshots/2-platforms.png) **2 Platforms**: how each platform runs on this host (unit, PID, bind, GPU link, internal runner ports) and every model it serves or has installed. | ![Hardware](docs/screenshots/5-hardware.png) **5 Hardware**: all GPUs with load, VRAM, clocks, temperature, fan, power and the platform/model each one hosts; 120 s history; GPU processes linked to platforms. |
 | ![Engine](docs/screenshots/4-engine.png) **4 Engine**: every engine field with its source route, and an explicit reason where the platform does not expose it. | ![Connect](docs/screenshots/7-connect.png) **7 Connect**: data sources, the full discovery decision for every listening port, and ready-to-run commands. |
-| ![Requests](docs/screenshots/3-requests.png) **3 Requests**: per-request history for platforms that expose it (STRATA); Ollama does not, and the view says so. | ![Logs](docs/screenshots/6-logs.png) **6 Logs**: discovery scans, platform state changes and collector errors. |
+| ![Requests](docs/screenshots/3-requests.png) **3 Requests**: per-request history for platforms that expose it (llama-swap, STRATA); Ollama does not, and the view says so. | ![Logs](docs/screenshots/6-logs.png) **6 Logs**: discovery scans, platform state changes and collector errors. |
 
 ## Which model is shown
 
 - **llama-swap:** the running model comes from `GET /running`, never from the catalogue in `/v1/models`. Stage, decode speed and context use are read from the runner's own loopback port (`/slots`). `/upstream/` and `/unload` are never requested, because they start or stop models.
+- **When nothing is running:** the Overview shows the last finished request (model, speed, context, how long ago), labelled as past. While a model is loaded and idle, it shows its GPU memory and the time left before llama-swap unloads it.
 - **Generic OpenAI-compatible servers:** if several models are listed without a load status, they are shown as *available*, not loaded, because the API doesn't say which one is running.
 - **Switching platforms:** if the platform on screen has no model and another one does, StraTop switches to it. Choosing a platform yourself (`p`, the Platforms table or `--platform`) turns that off for the session.
+
+## Request history and model comparison
+
+llama-swap keeps its last 1,000 requests in memory, and StraTop reads them from `GET /api/metrics/activity`. The history restarts when llama-swap does.
+
+- **3 Requests** lists the model, status, prompt, reused and output tokens, decode speed and duration of each request. The newest 200 are drawn; `/` searches all of them by model, status or start time.
+- **`m`** switches to a comparison with one line per model: median decode and prompt-reading speed, slowest–fastest range, typical prompt and reply size, share of prompt reused, failures and last use. `s` changes the sort and `Enter` lists that model's requests. Prompt sizes differ between models, so treat the speeds as a guide, not a benchmark.
+- **`--once --json`** includes the newest 100 as `recent_requests`, plus `recent_requests_total` and `model_stats`.
+
+Prompts and replies are never read: captures (`/api/captures/…`) are not requested, and client addresses, session and metadata fields are dropped.
 
 ## STRATA snapshot file (`--strata-snapshot PATH`)
 
@@ -127,7 +138,7 @@ Never requested: generate, chat, completion, embed, pull, push, load/unload, del
 .venv/bin/python -m pytest -q
 ```
 
-83 tests: procfs/cgroup/cmdline/unit-file parsers; fingerprint ladder against local fake HTTP and raw-TCP servers (Ollama, STRATA, llama.cpp, llama-swap, vLLM, generic, 401, HTTPS-only, SSH banner, request cap, frontend, forbidden routes); STRATA telemetry mapping; the snapshot-file contract (`tests/fixtures/strata/`); JSON output; CLI exit codes; Textual pilot runs of every view in demo mode.
+112 tests: procfs/cgroup/cmdline/unit-file parsers; fingerprint ladder against local fake HTTP and raw-TCP servers (Ollama, STRATA, llama.cpp, llama-swap, vLLM, generic, 401, HTTPS-only, SSH banner, request cap, frontend, forbidden routes); STRATA telemetry mapping; llama-swap request history, model comparison and unload timer; the snapshot-file contract (`tests/fixtures/strata/`); JSON output; CLI exit codes; Textual pilot runs of every view in demo mode.
 
 ## Verified on
 
@@ -137,7 +148,7 @@ Never requested: generate, chat, completion, embed, pull, push, load/unload, del
 | Libraries | Textual 8.2.8, Rich 15.0.0, nvidia-ml-py 13.615.71, pytest 9.2.0 |
 | GPUs | NVIDIA RTX PRO 6000 Blackwell + GeForce RTX 5070 Ti (driver 595.99.02), AMD Granite Ridge iGPU |
 | Platform | Ollama 0.40.21 as `ollama.service` on `[::]:11434` — confirmed, loaded model, context length, runner process linked to GPU 0, internal runner port folded |
-| Platform | llama-swap v285 as `llama-swap.service` on `[::]:8080` with a llama.cpp `llama-server` runner — confirmed, running model, live decode speed and context use, runner linked to GPU 0 |
+| Platform | llama-swap v285 as `llama-swap.service` on `[::]:8080` with a llama.cpp `llama-server` runner — confirmed, running model, live decode speed and context use, runner linked to GPU 0, request history of 1,000 requests across 16 models |
 
 **Not yet verified against a live server:** STRATA, standalone llama.cpp, vLLM, SGLang, TGI, LM Studio, KoboldCpp, text-generation-webui, LocalAI, TabbyAPI, Jan, Open WebUI, LiteLLM. Their adapters follow published APIs and are covered by fake-server tests only.
 

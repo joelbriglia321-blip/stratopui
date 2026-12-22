@@ -57,6 +57,7 @@ def link_platforms(platforms: list[Platform], procs: list[GpuProcess], reader: P
                 stack.extend(kids.get(cur, []))
         p.pids = pids
         p.devices = []
+        p.gpu_bytes = None
     for gp in procs:
         for p in platforms:
             owner_scope = p.runs_as.container or p.runs_as.unit
@@ -65,6 +66,8 @@ def link_platforms(platforms: list[Platform], procs: list[GpuProcess], reader: P
             if gp.pid in p.pids or same_scope:
                 gp.platform_id = p.id
                 p.pids.add(gp.pid)
+                if gp.gpu_mem:
+                    p.gpu_bytes = (p.gpu_bytes or 0) + gp.gpu_mem
                 if gp.device_key not in p.devices and (gp.gpu_mem or 0) > 0:
                     p.devices.append(gp.device_key)
                 break

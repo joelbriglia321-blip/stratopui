@@ -11,7 +11,8 @@ from rich.table import Table
 from rich.text import Text
 
 from .. import fmt
-from ..model import Device, Platform, Snapshot
+from ..model import Device, Platform, Request, Snapshot
+from ..stats import ModelStats
 
 MINT, CYAN, AMBER, VIOLET, RED = "#57dfa6", "#5ec3ee", "#f0b44a", "#b39cff", "#ff7070"
 FG, DIM, BRIGHT, BORDER, TRACK = "#c9d4dc", "#6f808c", "#eef3f6", "#2a3a46", "#1c2a33"
@@ -159,6 +160,8 @@ STAGE_COLOR = {"Generating": MINT, "Reading": CYAN, "Queued": AMBER, "Loading": 
 def overview(snap: Snapshot, sel: Platform | None, dev: Device | None, trends: dict, width: int, g: Glyphs):
     parts = []
     a = sel.activity if sel else None
+    # With nothing running, show the last finished request instead of a screen of N/As, always labelled as past.
+    past = last_request(sel) if a and a.stage in ("Idle", "Loaded", "Unloaded") else None
     left = join(("Model activity", f"bold {MINT}"), "   ")
     if a:
         left.append_text(join((g.dot_on + " ", STAGE_COLOR.get(a.stage, DIM)), (a.stage, f"bold {BRIGHT}")))
@@ -169,6 +172,8 @@ def overview(snap: Snapshot, sel: Platform | None, dev: Device | None, trends: d
             scope.append("request activity not exposed by this platform")
         if a.reason == "auth_required":
             scope.append("telemetry key required")
+        if past:
+            scope.append(f"last request {fmt.ago(snap.captured_at - past.ended_at)}{f': {past.model}' if past.model else ''}")
         left.append(f"    {f' {g.sep} '.join(scope)}", style=DIM)
     else:
         left.append("No platform detected", style=AMBER)
@@ -187,9 +192,15 @@ def overview(snap: Snapshot, sel: Platform | None, dev: Device | None, trends: d
     h = snap.host
     d = dev
     dl = d.label if d else "no GPU"
+    if past and past.tok_s and a.decode_tok_s is None:
+        decode = ("Last decode speed", f"{past.tok_s:.1f} tok/s", FG,
+                  f"{clock(past.ended_at)} {g.sep} {past.model or 'last request'}", None, MINT, None)
+    else:
+        decode = ("Decode speed", f"{a.decode_tok_s:.1f} tok/s" if a and a.decode_tok_s is not None else "N/A", MINT,
+                  f"{sel.id} {'active request' if a and a.request_id else 'engine rate'}" if sel else "no platform",
+                  trends.get("decode"), MINT, None)
     cards = [
-        ("Decode speed", f"{a.decode_tok_s:.1f} tok/s" if a and a.decode_tok_s is not None else "N/A", MINT,
-         f"{sel.id} {'active request' if a and a.request_id else 'engine rate'}" if sel else "no platform", trends.get("decode"), MINT, None),
+        decode,
         ("GPU load", fmt.pct0(d.load_pct) if d else "N/A", CYAN, f"{dl} {g.sep} {d.short_name}" if d else "no GPU detected",
          trends.get(f"load:{d.key}") if d else None, CYAN, 100),
         ("VRAM", f"{fmt.gib(d.vram_used)} / {fmt.gib(d.vram_total)} GiB" if d and d.vram_total else "N/A", AMBER,
@@ -218,7 +229,14 @@ def overview(snap: Snapshot, sel: Platform | None, dev: Device | None, trends: d
     # capacity + recent requests
     inner = (width // 3 if width >= 120 else width) - 6
     cap = []
-    if a and a.context_limit and a.context_used is None:
+    if past and past.prompt_tokens and a.context_used is None:
+        used = past.prompt_tokens + (past.output_tokens or 0)
+        limit = next((x.context for x in sel.models if x.id == past.model), None) or a.context_limit
+        cap += [lr(Text("Last context", style=f"bold {MINT}"),
+                   join((f"{fmt.num(used)}{f' / {fmt.num(limit)}' if limit else ''}", FG),
+                        (f" {g.sep} {fmt.pct(100 * used / limit)}" if limit else " tokens", DIM))),
+                bar(used / limit if limit else None, inner, DIM, g)]
+    elif a and a.context_limit and a.context_used is None:
         cap += [lr(Text("Context", style=f"bold {MINT}"),
                    join((f"limit {fmt.num(a.context_limit)}", FG), (f" {g.sep} usage not exposed", DIM))), Text("")]
     elif a and a.context_limit:
@@ -236,11 +254,7 @@ def overview(snap: Snapshot, sel: Platform | None, dev: Device | None, trends: d
                         (fmt.size(a.experts_bytes), FG))),
                 Text("engine-wide • no expert capacity reported" if not a.experts_capacity else "", style=DIM)]
     else:
-        lm = sel.primary_model if sel else None
-        cap += [lr(Text("Model memory", style=f"bold {MINT}"),
-                   join((fmt.size(lm.resident_bytes) if lm and lm.resident_bytes else "N/A", FG),
-                        (f" {g.sep} {fmt.pct0(lm.on_gpu_pct)} on GPU" if lm and lm.on_gpu_pct is not None else "", DIM))),
-                Text("experts: not reported by this platform", style=DIM)]
+        cap += model_memory(sel, snap.captured_at, g)
     cap.append(Text(""))
     cap += [lr(Text("System RAM", style=f"bold {MINT}"),
                join((f"{fmt.gib(h.ram_used, 1)} / {fmt.gib(h.ram_total, 1)} GiB", FG), (f" {g.sep} ", DIM),
@@ -305,30 +319,89 @@ def platform_cell(p: Platform, snap: Snapshot, selected: bool, g: Glyphs) -> Pan
         word = "installed" if any(m.state == "installed" for m in p.models) else "available"
         hint = p.model_hints[0]["id"] + " (cmdline)" if p.model_hints else "no model loaded"
         l2 = join((hint, DIM), (f" {g.sep} {inst} {word}" if inst else "", DIM))
+        past = last_request(p) if p.status == "Live" else None
         l3 = join((p.status, AMBER if p.status in ("Protected", "Offline", "Partial") else DIM),
-                  (f" {g.sep} {p.error}" if p.error else "", DIM))
+                  (f" {g.sep} {p.error}" if p.error else "", DIM),
+                  (f" {g.sep} last used {fmt.ago(snap.captured_at - past.ended_at)}: {past.model}" if past and past.model else "", DIM))
     return panel(Group(l1, l2, l3), color=VIOLET if selected else BORDER, g=g)
 
 
-def requests_table(p: Platform | None, limit: int | None, g: Glyphs, flt: str = "") -> Table | Text:
+def clock(t: float) -> str:
+    return datetime.fromtimestamp(t).strftime("%H:%M:%S")
+
+
+def last_request(p: Platform | None) -> Request | None:
+    return p.requests[0] if p and p.requests else None
+
+
+def model_memory(p: Platform | None, now: float, g: Glyphs) -> list:
+    """Two lines: GPU memory of the loaded model, and when it unloads."""
+    lm = p.primary_model if p else None
+    n = len(p.loaded_models) if p else 0
+    if lm and lm.resident_bytes:
+        value = join((fmt.size(lm.resident_bytes), FG),
+                     (f" {g.sep} {fmt.pct0(lm.on_gpu_pct)} on GPU" if lm.on_gpu_pct is not None else "", DIM))
+    elif lm and p.gpu_bytes:
+        value = join((fmt.size(p.gpu_bytes), FG), (f" {g.sep} on GPU{f', {n} models' if n > 1 else ''}", DIM))
+    else:
+        value = Text("N/A" if lm else "no model loaded", style=FG if lm else DIM)
+    note = ""
+    if lm and lm.expires_in_s is not None:
+        note = f"unloads in {fmt.duration_short(lm.expires_in_s)} if idle"
+    elif lm and lm.keep_alive_s:
+        note = f"unloads {fmt.duration_short(lm.keep_alive_s)} after its last request"
+    elif lm and lm.keep_alive_s == 0:
+        note = "stays loaded: no idle unload set"
+    elif not lm and p and p.unloaded:
+        note = f"{p.unloaded[0]} unloaded {fmt.ago(now - p.unloaded[1])}"
+    return [lr(Text("Model memory", style=f"bold {MINT}"), value), Text(note, style=DIM, no_wrap=True, overflow="ellipsis")]
+
+
+def status_text(status: str) -> Text:
+    return Text(status, style=MINT if status == "Done" else RED if status == "Error" else AMBER)
+
+
+def filter_requests(rows: list[Request], flt: str) -> list[Request]:
+    f = flt.lower()
+    return [r for r in rows if f in r.status.lower() or f in (r.model or "").lower() or f in clock(r.started_at)] if f else rows
+
+
+def requests_table(p: Platform | None, limit: int, g: Glyphs) -> Table | Text:
     if p is None:
         return Text("No platform selected.", style=DIM)
-    rows = p.requests
-    if flt:
-        f = flt.lower()
-        rows = [r for r in rows if f in r.status.lower() or f in datetime.fromtimestamp(r.started_at).strftime("%H:%M:%S")]
-    if not rows:
-        return Text(p.requests_reason or ("no rows match the filter" if flt else "no request history"), style=DIM)
+    if not p.requests:
+        return Text(p.requests_reason or "no request history", style=DIM)
+    named = any(r.model for r in p.requests[:limit])
     tb = Table(box=None, expand=True, header_style=DIM, padding=(0, 1), show_edge=False)
-    for name, j in (("START", "left"), ("STATUS", "left"), ("PROMPT", "right"), ("REUSED", "right"),
-                    ("OUTPUT", "right"), ("TOK/S", "right"), ("DURATION", "right")):
-        tb.add_column(name, justify=j, no_wrap=True)
-    for r in rows[:limit] if limit else rows:
-        sc = MINT if r.status == "Done" else RED if r.status == "Error" else AMBER
-        tb.add_row(datetime.fromtimestamp(r.started_at).strftime("%H:%M:%S"), Text(r.status, style=sc),
-                   fmt.num(r.prompt_tokens), fmt.num(r.reused_tokens), fmt.num(r.output_tokens),
-                   f"{r.tok_s:.1f}" if r.tok_s is not None else "N/A", fmt.secs(r.duration_s))
+    cols = [("START", "left"), ("MODEL", "left"), ("STATUS", "left"), ("PROMPT", "right"), ("REUSED", "right"),
+            ("OUTPUT", "right"), ("TOK/S", "right"), ("DURATION", "right")]
+    for name, j in cols:
+        if name != "MODEL" or named:
+            tb.add_column(name, justify=j, no_wrap=True, overflow="ellipsis", max_width=30 if name == "MODEL" else None)
+    for r in p.requests[:limit]:
+        row = [clock(r.started_at), Text(r.model or "N/A", style=BRIGHT), status_text(r.status),
+               fmt.num(r.prompt_tokens), fmt.num(r.reused_tokens), fmt.num(r.output_tokens),
+               f"{r.tok_s:.1f}" if r.tok_s is not None else "N/A", fmt.secs(r.duration_s)]
+        tb.add_row(*(row if named else row[:1] + row[2:]))
     return tb
+
+
+MODEL_COLUMNS = ("MODEL", "TOK/S", "SLOWEST-FASTEST", "READ TOK/S", "PROMPT", "REUSED", "OUTPUT", "DURATION", "REQUESTS", "FAILED",
+                 "LAST USED")
+
+
+def model_row(s: ModelStats, top: float, now: float, g: Glyphs) -> list:
+    """One line of the model comparison. `top` is the fastest median, for the bar."""
+    def n(v, f="{:,.0f}"):
+        return Text(f.format(v), justify="right") if v is not None else Text("N/A", style=DIM, justify="right")
+
+    speed = n(s.tok_s, "{:6.1f} ")
+    if s.tok_s and top:
+        speed.append_text(bar(s.tok_s / top, 10, MINT, g))
+    spread = f"{s.tok_s_min:.0f}-{s.tok_s_max:.0f}" if s.tok_s is not None else "N/A"
+    return [Text(s.model, style=BRIGHT), speed, Text(spread, style=DIM), n(s.prompt_tok_s), n(s.prompt_tokens),
+            n(s.reused_pct, "{:.0f}%"), n(s.output_tokens), n(s.duration_s, "{:.1f} s"), n(s.requests),
+            Text(str(s.failed), style=RED if s.failed else DIM, justify="right"), Text(fmt.ago(now - s.last_at), style=DIM)]
 
 
 # ---------------------------------------------------------------- platforms detail
@@ -386,11 +459,13 @@ def models_table(p: Platform, g: Glyphs, limit: int = 12):
         return Text(txt, style=DIM)
     tb = Table(box=None, expand=True, header_style=DIM, padding=(0, 1), show_edge=False)
     # Memory and keep-alive columns only appear for platforms that report them, leaving room for the rest.
-    memory = any(m.resident_bytes or m.on_gpu_pct is not None or m.expires_in_s is not None for m in p.models)
-    cols = [("MODEL", "left"), ("STATE", "left"), ("PARAMS", "right"), ("QUANT", "left"), ("CONTEXT", "right"), ("DISK", "right")]
-    if memory:
-        cols += [("RESIDENT", "right"), ("ON GPU", "right"), ("KEEP-ALIVE", "right")]
-    for name, j in cols:
+    cols = [("MODEL", "left"), ("STATE", "left"), ("PARAMS", "right"), ("QUANT", "left"), ("CONTEXT", "right"), ("DISK", "right"),
+            ("RESIDENT", "right"), ("ON GPU", "right"), ("KEEP-ALIVE", "right")]
+    show = [True] * 6 + [any(m.resident_bytes for m in p.models), any(m.on_gpu_pct is not None for m in p.models),
+                         any(m.expires_in_s is not None for m in p.models)]
+    for (name, j), on in zip(cols, show):
+        if not on:
+            continue
         tb.add_column(name, justify=j, no_wrap=True, overflow="ellipsis", max_width=40 if name == "MODEL" else None)
     for m in p.models[:limit]:
         dash = Text("—", style=DIM)
@@ -400,7 +475,7 @@ def models_table(p: Platform, g: Glyphs, limit: int = 12):
                    fmt.size(m.disk_bytes) if m.disk_bytes else dash, fmt.size(m.resident_bytes) if m.resident_bytes else dash,
                    Text(fmt.pct0(m.on_gpu_pct), style=CYAN) if m.on_gpu_pct is not None else dash,
                    fmt.duration_short(m.expires_in_s) if m.expires_in_s is not None else dash]
-        tb.add_row(*row[:len(cols)])
+        tb.add_row(*(c for c, on in zip(row, show) if on))
     extra = len(p.models) - limit
     if extra > 0:
         return Group(tb, Text(f"+{extra} more {'installed' if p.kind == 'ollama' else 'models'} • Enter opens platform detail", style=DIM))
@@ -414,9 +489,15 @@ def engine_view(p: Platform | None, g: Glyphs):
     a = p.activity
     pm = p.primary_model
     src = a.stage_source or "—"
+    # Say why a live field is empty: nothing running is not the same as a platform that never reports it.
+    why = "not exposed by platform"
+    if p.status == "Live" and not pm and a.stage in ("Idle", "Unloaded"):
+        why = "no model loaded"
+    elif a.active_requests == 0:
+        why = "no active request"
 
     def row(k, v, source, reason=None):
-        return (k, Text(v, style=FG) if v not in (None, "N/A") else Text(f"N/A ({reason or 'not exposed by platform'})", style=DIM), source if v not in (None, "N/A") else "—")
+        return (k, Text(v, style=FG) if v not in (None, "N/A") else Text(f"N/A ({reason or why})", style=DIM), source if v not in (None, "N/A") else "—")
 
     rows = [
         row("Model", pm.id if pm else None, pm.source if pm else "—"),
@@ -430,13 +511,19 @@ def engine_view(p: Platform | None, g: Glyphs):
         row("Decode rate", f"{a.decode_tok_s:.1f} tok/s" if a.decode_tok_s is not None else None, src),
         row("Active / queued", f"{fmt.na(a.active_requests)} / {fmt.na(a.queued_requests)}"
             if a.active_requests is not None or a.queued_requests is not None else None, src),
-        row("Experts resident", fmt.num(a.experts_resident) if a.experts_resident is not None else None, src),
-        row("Expert cache allocation", fmt.size(a.experts_bytes) if a.experts_bytes is not None else None, src),
+        row("Experts resident", fmt.num(a.experts_resident) if a.experts_resident is not None else None, src, "not exposed by platform"),
+        row("Expert cache allocation", fmt.size(a.experts_bytes) if a.experts_bytes is not None else None, src,
+            "not exposed by platform"),
         row("Expert capacity", fmt.num(a.experts_capacity) if a.experts_capacity else None, src, "not supplied"),
     ]
     if pm and pm.resident_bytes:
         rows.append(row("Model resident size", fmt.size(pm.resident_bytes), pm.source))
         rows.append(row("Share on GPU", fmt.pct0(pm.on_gpu_pct), pm.source))
+    if p.gpu_bytes:
+        rows.append(row("GPU memory (all its processes)", fmt.size(p.gpu_bytes), "GPU driver"))
+    if pm and (pm.expires_in_s is not None or pm.keep_alive_s):
+        rows.append(row("Idle unload", f"in {fmt.duration_short(pm.expires_in_s)}" if pm.expires_in_s is not None
+                        else f"{fmt.duration_short(pm.keep_alive_s)} after its last request", pm.source))
     tb = Table(box=None, header_style=DIM, padding=(0, 2), show_edge=False)
     tb.add_column("FIELD", style=DIM, no_wrap=True)
     tb.add_column("VALUE")

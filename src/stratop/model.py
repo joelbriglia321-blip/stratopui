@@ -104,6 +104,7 @@ class ModelInfo:
     resident_bytes: int | None = None
     vram_bytes: int | None = None
     expires_in_s: float | None = None
+    keep_alive_s: float | None = None  # configured idle time before unload; 0 = never unloads
     source: str = ""
 
     @property
@@ -124,6 +125,12 @@ class Request:
     output_tokens: int | None = None
     tok_s: float | None = None
     duration_s: float | None = None
+    model: str | None = None
+    prompt_tok_s: float | None = None
+
+    @property
+    def ended_at(self) -> float:
+        return self.started_at + (self.duration_s or 0.0)
 
 
 @dataclass
@@ -182,6 +189,8 @@ class Platform:
     last_ok: float | None = None
     error: str | None = None
     internal_ports: list[int] = field(default_factory=list)
+    gpu_bytes: int | None = None  # GPU memory held by this platform's linked processes
+    unloaded: tuple[str, float] | None = None  # (model, time) of the last unload seen while watching
 
     @property
     def endpoint(self) -> str:
